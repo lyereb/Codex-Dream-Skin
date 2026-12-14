@@ -309,9 +309,13 @@ try {
       throw "Installer shortcut still depends on its source checkout: $requiredShortcutBinding"
     }
   }
-  if ([regex]::Matches($installSource, '-ExecutionPolicy RemoteSigned').Count -ne 4 -or
+  if ([regex]::Matches($installSource, '-ExecutionPolicy RemoteSigned').Count -ne 3 -or
     $installSource.Contains('-ExecutionPolicy Bypass')) {
     throw 'Installer shortcuts or tray launch still bypass the PowerShell execution policy.'
+  }
+  if (-not $installSource.Contains('assets\theme-manager\DreamSkin.ThemeManager.exe') -or
+    -not $installSource.Contains('$tray.WindowStyle = 7')) {
+    throw 'Installer shortcuts are not configured to avoid stray PowerShell console windows.'
   }
 
   Remove-Item -LiteralPath $runtimeSourceRoot -Recurse -Force

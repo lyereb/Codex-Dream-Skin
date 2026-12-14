@@ -95,7 +95,7 @@ internal sealed class ManagerForm : Form
         BuildSidebar(); BuildLibrary(); content.Controls.Add(library);
         ClientPalette.Apply(this); ApplySidebarPalette();
         Resize += (_, _) => shell.ColumnStyles[0].Width = (ClientSize.Width / (DeviceDpi / 96d) < 1040 ? 196 : 216) * DeviceDpi / 96f;
-        Shown += async (_, _) => { RefreshStore(true); refreshTimer.Start(); updatesTimer.Start(); if (settings.BackgroundUpdates) await CheckUpdatesAsync(false); };
+        Shown += async (_, _) => { engine.EnsureTrayRunning(); RefreshStore(true); refreshTimer.Start(); updatesTimer.Start(); if (settings.BackgroundUpdates) await CheckUpdatesAsync(false); };
         refreshTimer.Tick += async (_, _) =>
         {
             if (busy || closingWindow) return;

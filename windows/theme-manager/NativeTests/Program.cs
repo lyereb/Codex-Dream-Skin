@@ -108,5 +108,88 @@ internal static class Program
             Console.WriteLine("PASS Unicode directory appears in Windows Recycle Bin with original location and intact nested contents");
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+
+        RunNativeEngineRegressionTests();
+    }
+
+    private static void RunNativeEngineRegressionTests()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "DreamSkin.EngineTest-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempRoot);
+        var childPid = 0;
+        try
+        {
+            var nativeEngine = new NativeEngine(new ThemeStore(tempRoot));
+            var startInfo = nativeEngine.StartScriptInfo("-PromptRestart");
+            if (startInfo.UseShellExecute || !startInfo.CreateNoWindow ||
+                startInfo.RedirectStandardOutput || startInfo.RedirectStandardError ||
+                startInfo.StandardOutputEncoding != null || startInfo.StandardErrorEncoding != null)
+            {
+                throw new Exception("StartScriptInfo did not disable stdio redirection or CreateNoWindow.");
+            }
+            var trayInfo = nativeEngine.TrayLaunchInfo();
+            string[] expectedTrayArgs = ["-NoProfile", "-STA", "-WindowStyle", "Hidden", "-ExecutionPolicy", "RemoteSigned", "-File"];
+            if (trayInfo.UseShellExecute || !trayInfo.CreateNoWindow ||
+                trayInfo.RedirectStandardOutput || trayInfo.RedirectStandardError ||
+                trayInfo.ArgumentList.Count < expectedTrayArgs.Length + 1 ||
+                !expectedTrayArgs.SequenceEqual(trayInfo.ArgumentList.Take(expectedTrayArgs.Length)))
+            {
+                throw new Exception("TrayLaunchInfo arguments or window flags do not match the expected contract.");
+            }
+            Console.WriteLine("PASS StartScriptInfo and TrayLaunchInfo prevent pipe deadlock and console windows");
+
+            var pidFile = Path.Combine(tempRoot, "child.pid");
+            var spawnerScript = Path.Combine(tempRoot, "spawn.ps1");
+            var psExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
+            File.WriteAllText(spawnerScript,
+                $"$p = Start-Process -FilePath '{psExe}' -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 6' -WindowStyle Hidden -PassThru; " +
+                $"[System.IO.File]::WriteAllText('{pidFile}', $p.Id.ToString()); exit 0");
+
+            var nonBlockingInfo = new System.Diagnostics.ProcessStartInfo(psExe)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = false,
+                RedirectStandardError = false
+            };
+            foreach (var arg in new[] { "-NoProfile", "-ExecutionPolicy", "RemoteSigned", "-File", spawnerScript }) nonBlockingInfo.ArgumentList.Add(arg);
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var nonBlockingOut = Task.Run(() => NativeEngine.RunAsync(nonBlockingInfo)).GetAwaiter().GetResult();
+            sw.Stop();
+            if (File.Exists(pidFile)) int.TryParse(File.ReadAllText(pidFile).Trim(), out childPid);
+            if (sw.Elapsed >= TimeSpan.FromSeconds(4) || nonBlockingOut.Length != 0)
+            {
+                throw new Exception($"Non-blocking RunAsync waited too long ({sw.Elapsed.TotalMilliseconds:F0} ms) or returned unexpected output.");
+            }
+            Console.WriteLine("PASS NativeEngine.RunAsync returns immediately when child inherits handles without redirection");
+
+            var stdoutInfo = new System.Diagnostics.ProcessStartInfo(psExe)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = System.Text.Encoding.UTF8,
+                StandardErrorEncoding = System.Text.Encoding.UTF8
+            };
+            foreach (var arg in new[] { "-NoProfile", "-Command", "[Console]::Out.Write('hello-stdout')" }) stdoutInfo.ArgumentList.Add(arg);
+            var captured = Task.Run(() => NativeEngine.RunAsync(stdoutInfo)).GetAwaiter().GetResult();
+            if (captured != "hello-stdout") throw new Exception($"Redirected RunAsync returned unexpected stdout: {captured}");
+            Console.WriteLine("PASS NativeEngine.RunAsync still reads stdout when redirection is enabled");
+        }
+        finally
+        {
+            if (childPid > 0)
+            {
+                try
+                {
+                    using var child = System.Diagnostics.Process.GetProcessById(childPid);
+                    if (!child.HasExited) child.Kill();
+                }
+                catch { }
+            }
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
+        }
     }
 }

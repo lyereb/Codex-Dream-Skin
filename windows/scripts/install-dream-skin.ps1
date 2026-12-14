@@ -54,13 +54,14 @@ try {
     $startScript = $engine.Start
     $restoreScript = $engine.Restore
     $trayScript = $engine.Tray
+    $managerExe = Join-Path $engine.Root 'assets\theme-manager\DreamSkin.ThemeManager.exe'
     $iconPath = Join-Path $engine.Root 'assets\codex-dream-skin.ico'
     $portArgument = if ($PortExplicit) { " -Port $Port" } else { '' }
 
     foreach ($folder in @($desktop, $startMenu)) {
       $shortcut = $shell.CreateShortcut((Join-Path $folder 'Codex Dream Skin.lnk'))
-      $shortcut.TargetPath = $powershell
-      $shortcut.Arguments = "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File `"$trayScript`"$portArgument -ShowWindow"
+      $shortcut.TargetPath = $managerExe
+      $shortcut.Arguments = ''
       $shortcut.WorkingDirectory = $engine.Root
       $shortcut.Description = 'Open Codex Dream Skin themes and apply a verified theme'
       if (Test-Path -LiteralPath $iconPath -PathType Leaf) { $shortcut.IconLocation = "$iconPath,0" }
@@ -80,6 +81,7 @@ try {
       $tray.TargetPath = $powershell
       $tray.Arguments = "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File `"$trayScript`"$portArgument"
       $tray.WorkingDirectory = $engine.Root
+      $tray.WindowStyle = 7
       $tray.Description = 'Open Codex Dream Skin status and theme controls in the system tray'
       if (Test-Path -LiteralPath $iconPath -PathType Leaf) { $tray.IconLocation = "$iconPath,0" }
       $tray.Save()

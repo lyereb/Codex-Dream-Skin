@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.IO.Compression;
@@ -30,6 +31,40 @@ internal sealed class NativeEngine(ThemeStore store)
         foreach (var argument in new[] { "-NoProfile", "-STA", "-ExecutionPolicy", "RemoteSigned", "-File", path }.Concat(arguments)) info.ArgumentList.Add(argument);
         return info;
     }
+    internal ProcessStartInfo StartScriptInfo(params string[] arguments)
+    {
+        var info = Script("start-dream-skin.ps1", arguments);
+        info.RedirectStandardOutput = false;
+        info.RedirectStandardError = false;
+        info.StandardOutputEncoding = null;
+        info.StandardErrorEncoding = null;
+        return info;
+    }
+    internal ProcessStartInfo TrayLaunchInfo()
+    {
+        var path = Path.Combine(Root, "scripts", "tray-dream-skin.ps1");
+        SafeFiles.CheckPath(path);
+        var info = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe"))
+        { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = false, RedirectStandardError = false };
+        foreach (var argument in new[] { "-NoProfile", "-STA", "-WindowStyle", "Hidden", "-ExecutionPolicy", "RemoteSigned", "-File", path }) info.ArgumentList.Add(argument);
+        return info;
+    }
+    internal void EnsureTrayRunning()
+    {
+        try
+        {
+            var sid = WindowsIdentity.GetCurrent().User?.Value;
+            if (string.IsNullOrEmpty(sid)) return;
+            try
+            {
+                using var existing = Mutex.OpenExisting($"Local\\CodexDreamSkin.{sid}.Tray");
+                return;
+            }
+            catch (WaitHandleCannotBeOpenedException) { }
+            Process.Start(TrayLaunchInfo())?.Dispose();
+        }
+        catch { }
+    }
     internal async Task<JsonObject> InvokeAsync(string action, string? path = null, string? value = null)
     {
         var arguments = new List<string> { "-Action", action };
@@ -38,14 +73,14 @@ internal sealed class NativeEngine(ThemeStore store)
         var output = await RunAsync(Script("native-manager.ps1", arguments.ToArray()));
         return JsonNode.Parse(output) as JsonObject ?? throw new StoreException("invalidData");
     }
-    private static async Task<string> RunAsync(ProcessStartInfo info)
+    internal static async Task<string> RunAsync(ProcessStartInfo info)
     {
         using var process = Process.Start(info) ?? throw new StoreException("operationFailed");
-        var stdout = ReadBoundedAsync(process.StandardOutput, 64 * 1024);
-        var stderr = ReadBoundedAsync(process.StandardError, 64 * 1024);
+        Task<string>? stdout = info.RedirectStandardOutput ? ReadBoundedAsync(process.StandardOutput, 64 * 1024) : null;
+        Task<string>? stderr = info.RedirectStandardError ? ReadBoundedAsync(process.StandardError, 64 * 1024) : null;
         await process.WaitForExitAsync();
-        var output = await stdout;
-        await stderr; // Native errors can contain private paths; show a local message instead.
+        var output = stdout != null ? await stdout : "";
+        if (stderr != null) await stderr; // Native errors can contain private paths; show a local message instead.
         if (process.ExitCode != 0) throw new StoreException("operationFailed");
         return output.TrimStart('\uFEFF');
     }
@@ -98,7 +133,7 @@ internal sealed class NativeEngine(ThemeStore store)
         var arguments = new List<string> { "-PromptRestart" };
         if (theme != null) { arguments.Add("-SavedThemeDirectory"); arguments.Add(theme.Directory); }
         var token = Guid.NewGuid().ToString("N"); arguments.Add("-ResultToken"); arguments.Add(token);
-        await RunAsync(Script("start-dream-skin.ps1", arguments.ToArray()));
+        await RunAsync(StartScriptInfo(arguments.ToArray()));
         var resultPath = Path.Combine(store.Root, ".start-result-" + token + ".json");
         var result = SafeFiles.ReadObject(resultPath, 4096);
         if (result["schemaVersion"]?.GetValue<int>() != 1 || result["token"]?.GetValue<string>() != token ||
